@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>作業點名表</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .number-box {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 50px;
+            height: 50px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.2s, background-color 0.2s;
+            user-select: none;
+        }
+
+        .number-box:hover {
+            transform: scale(1.05);
+        }
+
+        .homework-item {
+            padding: 8px 16px;
+            border-radius: 9999px;
+            cursor: pointer;
+            transition: background-color 0.2s, color 0.2s;
+        }
+
+        .homework-item.active {
+            background-color: #3b82f6; /* blue-500 */
+            color: white;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
+
+    <!-- 訊息框 -->
+    <div id="message-box" class="fixed top-5 z-50 p-4 rounded-lg shadow-lg text-white bg-blue-500 transform transition-all duration-300 opacity-0 scale-95"></div>
+    
+    <!-- 確認視窗 -->
+    <div id="confirm-modal" class="fixed inset-0 bg-gray-900 bg-opacity-50 flex items-center justify-center hidden z-50">
+        <div class="bg-white p-8 rounded-xl shadow-2xl text-center">
+            <p class="text-xl font-semibold mb-6">確定要重設所有作業嗎？</p>
+            <div class="flex justify-center space-x-4">
+                <button id="confirm-yes" class="bg-red-500 text-white font-bold py-2 px-6 rounded-lg hover:bg-red-600 transition-colors duration-200">確定</button>
+                <button id="confirm-no" class="bg-gray-300 text-gray-800 font-bold py-2 px-6 rounded-lg hover:bg-gray-400 transition-colors duration-200">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="w-full max-w-4xl text-center">
+        <h1 class="text-4xl font-bold text-gray-800 mb-2">作業點名表</h1>
+        <!-- 新增日期顯示區域 -->
+        <p id="current-date-display" class="text-lg text-gray-700 mb-4"></p>
+        <p class="text-gray-600 mb-8">點擊號碼來標記已完成，點擊後底色會改變並自動儲存。</p>
+
+        <!-- 作業項目輸入區 -->
+        <div class="mb-8 p-6 bg-white rounded-xl shadow-lg">
+            <h2 class="text-2xl font-bold text-gray-700 mb-4">新增作業項目</h2>
+            <div class="flex flex-col md:flex-row items-center space-y-4 md:space-y-0 md:space-x-4">
+                <input type="text" id="homework-input" placeholder="例如：數學作業 #1" class="w-full md:flex-1 p-3 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors duration-200">
+                <button id="add-homework-button" class="w-full md:w-auto bg-blue-500 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-600 transition-colors duration-200">新增</button>
+            </div>
+            
+            <!-- 作業項目清單 -->
+            <div id="homework-list" class="flex flex-wrap justify-center mt-6 gap-2">
+                <!-- 作業項目將由 JavaScript 動態生成 -->
+            </div>
+        </div>
+
+        <!-- 繳交狀況與號碼網格 -->
+        <div class="p-6 bg-white rounded-xl shadow-lg">
+            <h2 id="status-display" class="text-2xl font-bold text-gray-700 mb-4">請先新增或選擇一個作業</h2>
+            
+            <!-- 號碼顯示網格 -->
+            <div id="number-grid" class="grid grid-cols-5 md:grid-cols-10 gap-4">
+                <!-- 號碼將由 JavaScript 動態生成 -->
+            </div>
+        </div>
+        
+        <!-- 重設按鈕 -->
+        <button id="reset-button" class="mt-8 bg-red-500 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-red-600 transition-colors duration-200">
+            重設所有作業
+        </button>
+
+        <!-- 總表 -->
+        <div class="mt-8 p-6 bg-white rounded-xl shadow-lg">
+            <h2 class="text-2xl font-bold text-gray-700 mb-4">作業缺交名單總表</h2>
+            <div id="summary-list" class="text-left space-y-4">
+                <!-- 總表內容將由 JavaScript 動態生成 -->
+            </div>
+        </div>
+
+        <!-- 寄送郵件按鈕 -->
+        <button id="send-email-button" class="mt-8 bg-green-500 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-green-600 transition-colors duration-200">
+            寄送結果到信箱
+        </button>
+
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const numberGrid = document.getElementById('number-grid');
+            const homeworkInput = document.getElementById('homework-input');
+            const addHomeworkButton = document.getElementById('add-homework-button');
+            const homeworkList = document.getElementById('homework-list');
+            const statusDisplay = document.getElementById('status-display');
+            const resetButton = document.getElementById('reset-button');
+            const summaryList = document.getElementById('summary-list');
+            const sendEmailButton = document.getElementById('send-email-button');
+            const messageBox = document.getElementById('message-box');
+            const confirmModal = document.getElementById('confirm-modal');
+            const confirmYesButton = document.getElementById('confirm-yes');
+            const confirmNoButton = document.getElementById('confirm-no');
+            const currentDateDisplay = document.getElementById('current-date-display');
+
+            let appData = JSON.parse(localStorage.getItem('homework_app_data')) || {
+                items: [],
+                completionStatus: {}
+            };
+            let activeHomework = null;
+            const TOTAL_NUMBERS = 25; // 1-15 (15個) + 21-30 (10個)
+            const ALL_NUMBERS = [];
+            for (let i = 1; i <= 30; i++) {
+                if ((i >= 1 && i <= 15) || (i >= 21 && i <= 30)) {
+                    ALL_NUMBERS.push(i);
+                }
+            }
+
+            // 顯示訊息框
+            function showMessage(message, type = 'success') {
+                messageBox.textContent = message;
+                messageBox.classList.remove('bg-blue-500', 'bg-red-500');
+                if (type === 'error') {
+                    messageBox.classList.add('bg-red-500');
+                } else {
+                    messageBox.classList.add('bg-blue-500');
+                }
+                messageBox.classList.remove('hidden', 'opacity-0', 'scale-95');
+                messageBox.classList.add('opacity-100', 'scale-100');
+                setTimeout(() => {
+                    messageBox.classList.remove('opacity-100', 'scale-100');
+                    messageBox.classList.add('opacity-0', 'scale-95');
+                    setTimeout(() => messageBox.classList.add('hidden'), 300);
+                }, 2000);
+            }
+            
+            // 顯示確認視窗
+            function showConfirmModal() {
+                confirmModal.classList.remove('hidden');
+            }
+            
+            // 隱藏確認視窗
+            function hideConfirmModal() {
+                confirmModal.classList.add('hidden');
+            }
+            
+            // 顯示當前日期
+            function displayCurrentDate() {
+                const date = new Date();
+                const options = { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' };
+                currentDateDisplay.textContent = date.toLocaleDateString('zh-TW', options);
+            }
+
+            // 渲染作業項目清單
+            function renderHomeworkItems() {
+                homeworkList.innerHTML = '';
+                if (appData.items.length === 0) {
+                    homeworkList.innerHTML = '<p class="text-gray-500">請新增作業項目</p>';
+                } else {
+                    appData.items.forEach(item => {
+                        const itemElement = document.createElement('div');
+                        itemElement.textContent = item;
+                        itemElement.classList.add('homework-item', 'bg-gray-200', 'text-gray-800', 'hover:bg-gray-300');
+                        if (item === activeHomework) {
+                            itemElement.classList.add('active');
+                            itemElement.classList.remove('bg-gray-200', 'text-gray-800', 'hover:bg-gray-300');
+                        }
+                        itemElement.addEventListener('click', () => {
+                            setActiveHomework(item);
+                            showMessage(`已切換至「${item}」`);
+                        });
+                        homeworkList.appendChild(itemElement);
+                    });
+                }
+            }
+
+            // 設定目前作用中的作業項目
+            function setActiveHomework(item) {
+                activeHomework = item;
+                renderHomeworkItems();
+                renderNumbers();
+                updateStatusDisplay();
+                renderSummary();
+            }
+
+            // 渲染號碼方塊
+            function renderNumbers() {
+                numberGrid.innerHTML = '';
+                
+                const isSignedHomework = activeHomework && activeHomework.includes('訂簽');
+                let completedStatus = appData.completionStatus[activeHomework] || {};
+                
+                // 檢查並轉換舊的陣列資料格式為新的物件格式
+                if (Array.isArray(completedStatus)) {
+                    const newStatus = {};
+                    completedStatus.forEach(num => {
+                        newStatus[num] = 'completed';
+                    });
+                    appData.completionStatus[activeHomework] = newStatus;
+                    completedStatus = newStatus;
+                }
+
+                ALL_NUMBERS.forEach(number => {
+                    const numberBox = document.createElement('div');
+                    numberBox.textContent = number;
+                    numberBox.classList.add('number-box', 'rounded-lg', 'shadow-md');
+
+                    let statusClass = '';
+                    if (isSignedHomework) {
+                        const status = completedStatus[number] || 'pending';
+                        if (status === 'submitted') {
+                            statusClass = 'bg-green-500 text-white';
+                        } else if (status === 'unsigned') {
+                            statusClass = 'bg-yellow-400 text-gray-800';
+                        } else if (status === 'needs_correction') {
+                            statusClass = 'bg-red-500 text-white';
+                        } else {
+                            statusClass = 'bg-gray-200 text-gray-800';
+                        }
+                    } else {
+                        const status = completedStatus[number] || 'pending';
+                        if (status === 'completed') {
+                            statusClass = 'bg-green-500 text-white';
+                        } else if (status === 'needs_correction') {
+                            statusClass = 'bg-red-500 text-white';
+                        } else {
+                            statusClass = 'bg-gray-200 text-gray-800';
+                        }
+                    }
+                    numberBox.classList.add(...statusClass.split(' '));
+                    
+                    numberBox.addEventListener('click', () => {
+                        toggleCompletion(number, numberBox);
+                    });
+                    numberGrid.appendChild(numberBox);
+                });
+            }
+
+            // 更新繳交狀況顯示
+            function updateStatusDisplay() {
+                if (activeHomework) {
+                    let completedCount;
+                    const completedStatus = appData.completionStatus[activeHomework];
+                    if (activeHomework.includes('訂簽')) {
+                        completedCount = Object.values(completedStatus || {}).filter(status => status === 'submitted' || status === 'unsigned' || status === 'needs_correction').length;
+                    } else {
+                        completedCount = Object.values(completedStatus || {}).filter(status => status === 'completed' || status === 'needs_correction').length;
+                    }
+                    statusDisplay.textContent = `${activeHomework}：已繳交 ${completedCount} / ${TOTAL_NUMBERS}`;
+                } else {
+                    statusDisplay.textContent = '請先選擇或新增一個作業項目。';
+                }
+            }
+
+            // 渲染缺交名單總表
+            function renderSummary() {
+                summaryList.innerHTML = '';
+                if (appData.items.length === 0) {
+                    summaryList.innerHTML = '<p class="text-gray-500">沒有可顯示的作業項目。</p>';
+                    return;
+                }
+
+                appData.items.forEach(item => {
+                    const summaryItem = document.createElement('div');
+                    summaryItem.classList.add('p-4', 'bg-gray-50', 'rounded-lg', 'border', 'border-gray-200');
+
+                    const title = document.createElement('h3');
+                    title.classList.add('text-lg', 'font-semibold', 'text-gray-700', 'mb-2');
+                    title.textContent = `作業：${item}`;
+                    summaryItem.appendChild(title);
+
+                    const isSignedHomework = item.includes('訂簽');
+                    const statuses = appData.completionStatus[item] || {};
+
+                    if (isSignedHomework) {
+                        const pending = ALL_NUMBERS.filter(num => statuses[num] !== 'submitted' && statuses[num] !== 'unsigned' && statuses[num] !== 'needs_correction');
+                        const unsigned = ALL_NUMBERS.filter(num => statuses[num] === 'unsigned');
+                        const needsCorrection = ALL_NUMBERS.filter(num => statuses[num] === 'needs_correction');
+                        
+                        if (pending.length > 0) {
+                            const pendingList = document.createElement('p');
+                            pendingList.classList.add('text-gray-600', 'mb-1');
+                            pendingList.innerHTML = `缺交：<span class="font-bold text-red-500">${pending.join('、')}</span>`;
+                            summaryItem.appendChild(pendingList);
+                        } else {
+                            const allSubmitted = document.createElement('p');
+                            allSubmitted.classList.add('text-gray-600', 'mb-1');
+                            allSubmitted.innerHTML = '缺交：<span class="font-bold text-green-500">所有人已繳交！</span>';
+                            summaryItem.appendChild(allSubmitted);
+                        }
+
+                        if (unsigned.length > 0) {
+                            const unsignedList = document.createElement('p');
+                            unsignedList.classList.add('text-gray-600');
+                            unsignedList.innerHTML = `未簽名：<span class="font-bold text-yellow-500">${unsigned.join('、')}</span>`;
+                            summaryItem.appendChild(unsignedList);
+                        }
+                        
+                        if (needsCorrection.length > 0) {
+                            const correctionList = document.createElement('p');
+                            correctionList.classList.add('text-gray-600');
+                            correctionList.innerHTML = `需訂正：<span class="font-bold text-red-500">${needsCorrection.join('、')}</span>`;
+                            summaryItem.appendChild(correctionList);
+                        }
+                    } else {
+                        const pending = ALL_NUMBERS.filter(num => statuses[num] !== 'completed' && statuses[num] !== 'needs_correction');
+                        const needsCorrection = ALL_NUMBERS.filter(num => statuses[num] === 'needs_correction');
+                        
+                        if (pending.length > 0) {
+                            const pendingList = document.createElement('p');
+                            pendingList.classList.add('text-gray-600', 'mb-1');
+                            pendingList.innerHTML = `缺交：<span class="font-bold text-red-500">${pending.join('、')}</span>`;
+                            summaryItem.appendChild(pendingList);
+                        } else {
+                            const allCompleted = document.createElement('p');
+                            allCompleted.classList.add('text-gray-600', 'mb-1');
+                            allCompleted.innerHTML = '缺交：<span class="font-bold text-green-500">所有人已繳交！</span>';
+                            summaryItem.appendChild(allCompleted);
+                        }
+                        
+                        if (needsCorrection.length > 0) {
+                            const correctionList = document.createElement('p');
+                            correctionList.classList.add('text-gray-600');
+                            correctionList.innerHTML = `需訂正：<span class="font-bold text-red-500">${needsCorrection.join('、')}</span>`;
+                            summaryItem.appendChild(correctionList);
+                        }
+                    }
+                    summaryItem.appendChild(document.createElement('br'));
+                    summaryList.appendChild(summaryItem);
+                });
+            }
+
+            // 切換號碼的完成狀態
+            function toggleCompletion(number, element) {
+                if (!activeHomework) {
+                    showMessage("請先新增或選擇一個作業項目！", 'error');
+                    return;
+                }
+                
+                let completedStatus = appData.completionStatus[activeHomework];
+                if (Array.isArray(completedStatus)) {
+                    const newStatus = {};
+                    completedStatus.forEach(num => {
+                        newStatus[num] = 'completed';
+                    });
+                    appData.completionStatus[activeHomework] = newStatus;
+                    completedStatus = newStatus;
+                }
+                
+                const currentStatus = completedStatus[number] || 'pending';
+                let newStatus;
+                let message = '';
+
+                if (activeHomework.includes('訂簽')) {
+                    switch (currentStatus) {
+                        case 'pending':
+                            newStatus = 'submitted';
+                            message = `已標記 ${number} 號為「已繳交」。`;
+                            break;
+                        case 'submitted':
+                            newStatus = 'unsigned';
+                            message = `已標記 ${number} 號為「未簽名」。`;
+                            break;
+                        case 'unsigned':
+                            newStatus = 'needs_correction';
+                            message = `已標記 ${number} 號為「需訂正」。`;
+                            break;
+                        case 'needs_correction':
+                            newStatus = 'pending';
+                            message = `已取消標記 ${number} 號。`;
+                            break;
+                    }
+                } else {
+                    switch (currentStatus) {
+                        case 'pending':
+                            newStatus = 'completed';
+                            message = `已標記 ${number} 號為「已完成」。`;
+                            break;
+                        case 'completed':
+                            newStatus = 'needs_correction';
+                            message = `已標記 ${number} 號為「需訂正」。`;
+                            break;
+                        case 'needs_correction':
+                            newStatus = 'pending';
+                            message = `已取消標記 ${number} 號。`;
+                            break;
+                    }
+                }
+                
+                appData.completionStatus[activeHomework][number] = newStatus;
+                showMessage(message);
+
+                localStorage.setItem('homework_app_data', JSON.stringify(appData));
+                renderNumbers();
+                updateStatusDisplay();
+                renderSummary(); // 更新總表
+            }
+
+            // 新增作業項目
+            addHomeworkButton.addEventListener('click', () => {
+                const homeworkName = homeworkInput.value.trim();
+                if (homeworkName && !appData.items.includes(homeworkName)) {
+                    appData.items.push(homeworkName);
+                    // 所有新作業都以物件格式儲存狀態
+                    appData.completionStatus[homeworkName] = {};
+                    
+                    localStorage.setItem('homework_app_data', JSON.stringify(appData));
+                    homeworkInput.value = '';
+                    renderHomeworkItems();
+                    setActiveHomework(homeworkName);
+                    showMessage(`已新增「${homeworkName}」。`);
+                } else if (appData.items.includes(homeworkName)) {
+                    showMessage("此作業名稱已存在。", 'error');
+                } else {
+                    showMessage("作業名稱不能為空。", 'error');
+                }
+            });
+
+            // 重設所有作業
+            resetButton.addEventListener('click', () => {
+                showConfirmModal();
+            });
+
+            confirmYesButton.addEventListener('click', () => {
+                appData = { items: [], completionStatus: {} };
+                activeHomework = null;
+                localStorage.removeItem('homework_app_data');
+                renderHomeworkItems();
+                renderNumbers();
+                updateStatusDisplay();
+                renderSummary(); // 更新總表
+                hideConfirmModal();
+                showMessage("所有作業都已重設。");
+            });
+
+            confirmNoButton.addEventListener('click', () => {
+                hideConfirmModal();
+            });
+
+            // 寄送電子郵件功能
+            sendEmailButton.addEventListener('click', () => {
+                let emailBody = '以下為作業缺交名單總表：\n\n';
+                let hasMissing = false;
+
+                if (appData.items.length === 0) {
+                    showMessage("沒有可寄送的作業項目。", 'error');
+                    return;
+                }
+
+                appData.items.forEach(item => {
+                    const isSignedHomework = item.includes('訂簽');
+                    emailBody += `作業：${item}\n`;
+                    const statuses = appData.completionStatus[item] || {};
+
+                    if (isSignedHomework) {
+                        const pending = ALL_NUMBERS.filter(num => statuses[num] !== 'submitted' && statuses[num] !== 'unsigned' && statuses[num] !== 'needs_correction');
+                        const unsigned = ALL_NUMBERS.filter(num => statuses[num] === 'unsigned');
+                        const needsCorrection = ALL_NUMBERS.filter(num => statuses[num] === 'needs_correction');
+                        
+                        if (pending.length > 0) {
+                            emailBody += `  缺交：${pending.join('、')}\n`;
+                            hasMissing = true;
+                        } else {
+                            emailBody += `  缺交：所有人已繳交！\n`;
+                        }
+
+                        if (unsigned.length > 0) {
+                            emailBody += `  未簽名：${unsigned.join('、')}\n`;
+                            hasMissing = true;
+                        }
+                        
+                        if (needsCorrection.length > 0) {
+                            emailBody += `  需訂正：${needsCorrection.join('、')}\n`;
+                            hasMissing = true;
+                        }
+                    } else {
+                        const pending = ALL_NUMBERS.filter(num => statuses[num] !== 'completed' && statuses[num] !== 'needs_correction');
+                        const needsCorrection = ALL_NUMBERS.filter(num => statuses[num] === 'needs_correction');
+                        
+                        if (pending.length > 0) {
+                            emailBody += `  缺交：${pending.join('、')}\n`;
+                            hasMissing = true;
+                        } else {
+                            emailBody += `  缺交：所有人已繳交！\n`;
+                        }
+                        
+                        if (needsCorrection.length > 0) {
+                            emailBody += `  需訂正：${needsCorrection.join('、')}\n`;
+                            hasMissing = true;
+                        }
+                    }
+                    emailBody += '\n'; // 換行分隔不同作業
+                });
+
+                if (!hasMissing) {
+                    emailBody += "恭喜！所有作業皆已完成，沒有任何缺交或未簽名項目。";
+                }
+
+                const subject = encodeURIComponent('作業點名表 - 缺交名單總表');
+                const body = encodeURIComponent(emailBody);
+                const mailtoLink = `mailto:?subject=${subject}&body=${body}`;
+
+                window.location.href = mailtoLink;
+                showMessage("已準備好電子郵件，請確認後寄送。");
+            });
+
+            // 初始化頁面
+            displayCurrentDate();
+            renderHomeworkItems();
+            renderNumbers();
+            updateStatusDisplay();
+            renderSummary(); // 初始化時渲染總表
+        });
+    </script>
+</body>
+</html>
